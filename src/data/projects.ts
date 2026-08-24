@@ -123,6 +123,7 @@ Proxmox Server (pve)
       "Prometheus",
       "Grafana",
       "Loki",
+      "gitleaks",
       "Docker Compose",
     ],
     overview: [
@@ -158,6 +159,7 @@ docker-host (VM 100 \u2014 SERVERS VLAN, 10.0.20.10)
       "Scrape host and per-container metrics every 15 seconds with Prometheus, visualized in Grafana.",
       "Aggregate logs with Loki, shipped by Promtail reading the Docker socket directly.",
       "Run independent up/down checks on seven services with Uptime Kuma \u2014 including the OPNsense GUI across a VLAN boundary \u2014 with email alerting verified end to end.",
+      "Added an external dead man's switch: OPNsense pings healthchecks.io every five minutes, so an outage that takes the lab offline still triggers an alert from outside it.",
     ],
     challenges: [
       "Writing a playbook to codify the existing setup revealed two containers had been deployed from a forgotten repo, and two others had no config backing them at all. Rather than reverse-engineer it, I backed the VM up, destroyed it, and rebuilt clean \u2014 redeploying only the services that were actually configured.",
@@ -166,6 +168,8 @@ docker-host (VM 100 \u2014 SERVERS VLAN, 10.0.20.10)
       "WSL mounts the Windows filesystem with permissions that make Ansible refuse to trust its own config file.",
       "Docker's {{.Name}} template syntax collides with Ansible's templating engine, which tries to evaluate it first.",
       "Monitoring the OPNsense GUI meant crossing the VLAN boundary I built in Phase 1. Instead of loosening the rule, I added one scoped exception: a single host, to a single destination, on a single port.",
+      "A real power outage exposed a gap in the monitoring: Uptime Kuma emailed a recovery notice once power returned, but could never have alerted during the outage \u2014 it and its mail relay run on the same power and network they were supposed to be watching. I inverted the direction. OPNsense now sends a heartbeat out to healthchecks.io, which alerts when the heartbeats stop, because nothing about its infrastructure depends on mine.",
+      "A misnamed leftover file \u2014 terraform.tvfars, a typo of the gitignored terraform.tfvars \u2014 sat in the repo's public git history from the first Terraform session, because no .gitignore glob matched the typo. The exposed token turned out to be an already-rotated one, confirmed by searching the full history for the live value, but I treated it as real: rewrote history with git filter-repo and verified on GitHub. The fix was not a better ignore pattern, since no glob catches an arbitrary future typo. It was a gitleaks pre-commit hook that scans file contents for secret-shaped strings regardless of filename.",
     ],
     learned:
       "Destroying a working VM felt wrong until I realized I could not confidently rebuild it \u2014 which meant it was already fragile. Infrastructure I cannot recreate from a file is infrastructure I do not really control. The observability work made the same point from the other direction: I had been finding problems by noticing them, which only works while you are looking.",
@@ -290,12 +294,13 @@ TP-Link Router (NAT, DHCP, Wi-Fi)
       "Migrated a test VM onto the new SERVERS VLAN as a zero-downtime proof of concept, with household Wi-Fi and Jellyfin left completely untouched.",
       "Configured Unbound as a fully recursive DNS resolver and Kea for per-VLAN DHCP, including host reservations.",
       "Moved Proxmox host management onto the MGMT VLAN, routing through OPNsense rather than the household router.",
-      "Set up Tailscale for remote access to the lab, with a firewall rule admitting the tailnet."
+      "Chose Tailscale over a port-forwarded WireGuard tunnel for remote access \u2014 it only needs an outbound connection to its coordination servers, so no inbound ports are opened on the household router at all."
     ],
     challenges: [
       "Locked myself out of the switch's management page by changing an access port's PVID to a VLAN with no route back. Factory reset to recover — and a lesson about changing one variable at a time.",
       "DHCP silently failed on every VLAN after deploying OPNsense. The Kea logs traced it to Dnsmasq, still running from the initial console setup and holding port 67 on every interface Kea needed.",
       "A Kea DHCP reservation showed correctly in the GUI but was never honored. The client kept requesting INIT-REBOOT reconfirmation of its old lease, and Kea granted it without checking the reservation. A subnet-ID association bug, not a client issue. Fell back to a static IP rather than block the build.",
+      "One switch port refused to hand out DHCP while every other port worked. I eliminated cabling, VLAN membership, PVID, and port config, and narrowed it as far as the switch's Loop Prevention feature without ever landing a definitive root cause. It is documented and still open rather than quietly dropped.",
     ],
     learned:
       "Segmentation was as much change management as configuration. Configuring VLANs was easy; doing it without breaking anyone's Wi-Fi was the real constraint. The troubleshooting taught me more. A service that gives up after exhausting retries looks identical to a healthy one in the logs. Only the live Kea log showed the difference.",
